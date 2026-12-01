@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>GRC Audit Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--tx:#1a1d23;--mu:#6b7280;--bd:#e3e6ea;--c:#1D9E75;--n:#D85A30;--p:#EF9F27;--na:#8a8f98;--pe:#7F77DD;--ac:#2f6fed;
+box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14161a;--card:#1d2026;--tx:#eceef1;--mu:#9aa1ad;--bd:#2d3139;color-scheme:dark}}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:20px 16px 48px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:15px;margin:0 0 12px}
+.sub{color:var(--mu);margin:0 0 18px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:16px}
+.drop{border:2px dashed var(--bd);text-align:center;padding:28px 16px;cursor:pointer}
+.drop.over{border-color:var(--ac)}
+button,select,input{font:inherit;color:var(--tx)}
+.btn{background:var(--ac);color:#fff;border:0;border-radius:8px;padding:8px 14px;cursor:pointer}
+.btn.alt{background:transparent;color:var(--ac);border:1px solid var(--bd)}
+.grid{display:grid;gap:12px}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(130px,1fr));margin:16px 0}
+.kpi .v{font-size:26px;font-weight:600}.kpi .l{color:var(--mu);font-size:13px}
+.two{grid-template-columns:minmax(0,1fr) minmax(0,2fr);margin-bottom:12px}
+@media(max-width:760px){.two{grid-template-columns:1fr}}
+.donut{display:flex;align-items:center;gap:16px;flex-wrap:wrap;justify-content:center}
+.legend div{display:flex;align-items:center;gap:8px;font-size:13px}
+.dot{width:10px;height:10px;border-radius:50%;display:inline-block}
+.dom{display:grid;grid-template-columns:minmax(90px,170px) 1fr 52px;gap:10px;align-items:center;margin-bottom:10px;font-size:13px}
+.bar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--bd)}
+.bar i{display:block;height:100%}
+.pct{text-align:right;font-weight:600}
+.mapbox{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0;font-size:13px;color:var(--mu)}
+.mapbox select{background:var(--card);border:1px solid var(--bd);border-radius:6px;padding:4px}
+.look input{width:100%;max-width:360px;background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:9px 12px}
+.badge{display:inline-block;padding:2px 10px;border-radius:20px;color:#fff;font-size:12px;font-weight:600}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.chip{border:0;color:#fff;border-radius:6px;padding:3px 8px;font-size:12px;cursor:pointer}
+.chip.sel{outline:2px solid var(--tx)}
+table.d{border-collapse:collapse;width:100%;margin-top:10px;font-size:13px}
+table.d td{padding:6px 8px;border-top:1px solid var(--bd);vertical-align:top}
+table.d td:first-child{color:var(--mu);width:34%}
+.hide{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>GRC audit dashboard</h1>
+  <p class="sub">Upload a clean checklist (.xlsx or .csv) with a control ID, domain and status column. Everything stays in your browser.</p>
+
+  <div id="up" class="card drop">
+    <p style="margin:0 0 10px"><strong>Drop your checklist here</strong> or choose a file</p>
+    <button class="btn" id="pick">Choose file</button>
+    <button class="btn alt" id="sample">Try sample data</button>
+    <input type="file" id="file" accept=".xlsx,.xls,.csv" class="hide">
+    <p id="err" class="sub" style="color:var(--n);margin:10px 0 0"></p>
+  </div>
+
+  <div id="dash" class="hide">
+    <div class="mapbox" id="mapbox"></div>
+    <div class="grid kpis" id="kpis"></div>
+    <div class="grid two">
+      <div class="card"><h2>Status split</h2><div class="donut" id="donut"></div></div>
+      <div class="card"><h2>Domain-wise progress</h2><div id="domains"></div></div>
+    </div>
+    <div class="card look">
+      <h2>Control lookup</h2>
+      <input id="q" list="ids" placeholder="Type or pick a control no. e.g. A.5.1" autocomplete="off">
+      <datalist id="ids"></datalist>
+      <div id="res" class="sub" style="margin-top:12px">Select a control to see its status and how its domain is progressing.</div>
+    </div>
+  </div>
+</div>
+
+<script>
+const COL={c:'#1D9E75',n:'#D85A30',p:'#EF9F27',na:'#8a8f98',pe:'#7F77DD'};
+const ST=[['Compliant','c'],['Partially compliant','p'],['Non-compliant','n'],['Not applicable','na'],['Pending','pe']];
+let rows=[],map={},cols=[],sel='';
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"]/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[m]));
+
+function norm(v){
+  const s=String(v||'').trim().toLowerCase();
+  if(!s)return'Pending';
+  if(/^(n\/?a|na|not applicable|out of scope|exempt)/.test(s))return'Not applicable';
+  if(/partial|in progress|ongoing|largely/.test(s))return'Partially compliant';
+  if(/non|not comp|not impl|fail|^no$|gap|open|missing|deficien/.test(s))return'Non-compliant';
+  if(/compl|^yes$|^y$|pass|implemented|met|closed|effective|done/.test(s))return'Compliant';
+  return'Pending';
+}
+function guess(re){return cols.find(c=>re.test(c))||''}
+function load(data){
+  if(!data.length){err('No rows found in that file.');return}
+  cols=Object.keys(data[0]);
+  map={id:guess(/control.*(id|no|num|ref)|^(id|ref|clause|control)$|\bno\.?$/i)||cols[0],
+       domain:guess(/domain|categor|section|family|theme|area/i),
+       status:guess(/status|compliance|result|state|finding/i),
+       title:guess(/title|name|description|requirement|control(?!.*(id|no))/i)};
+  rows=data;err('');
+  $('dash').classList.remove('hide');render();
+}
+function err(m){$('err').textContent=m}
+function st(r){return norm(r[map.status])}
+function dm(r){return String(r[map.domain]||'').trim()||'Unassigned'}
+function pctOf(list){
+  const a=list.filter(r=>st(r)!=='Not applicable').length;
+  const c=list.filter(r=>st(r)==='Compliant').length;
+  return a?Math.round(c/a*100):0;
+}
+function render(){
+  // mapping selectors
+  $('mapbox').innerHTML=[['id','Control ID'],['domain','Domain'],['status','Status'],['title','Title']].map(([k,l])=>
+    `<label>${l}: <select data-k="${k}"><option value="">(none)</option>${cols.map(c=>`<option ${map[k]===c?'selected':''}>${esc(c)}</option>`).join('')}</select></label>`).join('');
+  document.querySelectorAll('#mapbox select').forEach(s=>s.onchange=()=>{map[s.dataset.k]=s.value;render()});
+
+  const cnt={};ST.forEach(([n])=>cnt[n]=0);rows.forEach(r=>cnt[st(r)]++);
+  const tot=rows.length;
+  $('kpis').innerHTML=`<div class="card kpi"><div class="v">${tot}</div><div class="l">Total controls</div></div>`+
+    ST.map(([n,k])=>`<div class="card kpi"><div class="v" style="color:${COL[k]}">${cnt[n]}</div><div class="l">${n}</div></div>`).join('')+
+    `<div class="card kpi"><div class="v">${pctOf(rows)}%</div><div class="l">Overall compliance</div></div>`;
+
+  let off=0;
+  const arcs=ST.map(([n,k])=>{const p=tot?cnt[n]/tot*100:0;const s=`<circle r="15.9155" cx="21" cy="21" fill="none" stroke="${COL[k]}" stroke-width="6" stroke-dasharray="${p} ${100-p}" stroke-dashoffset="${-off}"/>`;off+=p;return s}).join('');
+  $('donut').innerHTML=`<svg viewBox="0 0 42 42" width="170" height="170" style="transform:rotate(-90deg)"><circle r="15.9155" cx="21" cy="21" fill="none" stroke="var(--bd)" stroke-width="6"/>${arcs}</svg>
+   <div class="legend">${ST.map(([n,k])=>`<div><span class="dot" style="background:${COL[k]}"></span>${n} (${cnt[n]})</div>`).join('')}</div>`;
+
+  const g={};rows.forEach(r=>(g[dm(r)]=g[dm(r)]||[]).push(r));
+  $('domains').innerHTML=Object.entries(g).map(([d,l])=>{
+    const bar=ST.map(([n,k])=>{const c=l.filter(r=>st(r)===n).length;return c?`<i style="width:${c/l.length*100}%;background:${COL[k]}" title="${n}: ${c}"></i>`:''}).join('');
+    return `<div class="dom"><span title="${esc(d)}">${esc(d)} <span style="color:var(--mu)">(${l.length})</span></span><div class="bar">${bar}</div><span class="pct">${pctOf(l)}%</span></div>`}).join('');
+
+  $('ids').innerHTML=rows.map(r=>`<option value="${esc(r[map.id])}">`).join('');
+  lookup($('q').value);
+}
+function lookup(v){
+  const out=$('res');v=String(v).trim().toLowerCase();
+  if(!v){out.className='sub';out.textContent='Select a control to see its status and how its domain is progressing.';return}
+  const r=rows.find(x=>String(x[map.id]).trim().toLowerCase()===v);
+  if(!r){out.className='sub';out.textContent='No control with that number yet.';return}
+  out.className='';
+  const s=st(r),k=ST.find(x=>x[0]===s)[1],d=dm(r),sib=rows.filter(x=>dm(x)===d);
+  out.innerHTML=`<div><strong>${esc(r[map.id])}</strong> ${map.title&&r[map.title]?'— '+esc(r[map.title]):''} <span class="badge" style="background:${COL[k]}">${s}</span></div>
+  <div style="margin:10px 0 4px;color:var(--mu)">Domain: ${esc(d)} · ${pctOf(sib)}% compliant (${sib.filter(x=>st(x)==='Compliant').length} of ${sib.filter(x=>st(x)!=='Not applicable').length} applicable)</div>
+  <div class="bar" style="max-width:360px">${ST.map(([n,kk])=>{const c=sib.filter(x=>st(x)===n).length;return c?`<i style="width:${c/sib.length*100}%;background:${COL[kk]}"></i>`:''}).join('')}</div>
+  <div class="chips">${sib.map(x=>{const kk=ST.find(y=>y[0]===st(x))[1];return `<button class="chip ${x===r?'sel':''}" style="background:${COL[kk]}" data-id="${esc(x[map.id])}">${esc(x[map.id])}</button>`}).join('')}</div>
+  <table class="d">${Object.entries(r).filter(([,v])=>String(v).trim()).map(([a,b])=>`<tr><td>${esc(a)}</td><td>${esc(b)}</td></tr>`).join('')}</table>`;
+  out.querySelectorAll('.chip').forEach(b=>b.onclick=()=>{$('q').value=b.dataset.id;lookup(b.dataset.id)});
+}
+function readFile(f){
+  if(!f)return;
+  const fr=new FileReader();
+  fr.onload=e=>{try{const wb=XLSX.read(e.target.result,{type:'array'});
+    load(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:''}))}catch(x){err('Could not read that file.')}};
+  fr.readAsArrayBuffer(f);
+}
+$('pick').onclick=()=>$('file').click();
+$('file').onchange=e=>readFile(e.target.files[0]);
+$('q').oninput=e=>lookup(e.target.value);
+const up=$('up');
+up.ondragover=e=>{e.preventDefault();up.classList.add('over')};
+up.ondragleave=()=>up.classList.remove('over');
+up.ondrop=e=>{e.preventDefault();up.classList.remove('over');readFile(e.dataTransfer.files[0])};
+$('sample').onclick=()=>{
+  const D=[['Access Control','A.5',6],['Asset Management','A.8',5],['Cryptography','A.10',4],['Incident Management','A.16',5],['Business Continuity','A.17',4]];
+  const S=['Compliant','Compliant','Partially compliant','Non-compliant','Not applicable','Compliant','Pending'];
+  let d=[],i=0;
+  D.forEach(([n,p,c])=>{for(let j=1;j<=c;j++){d.push({'Control ID':`${p}.${j}`,'Domain':n,'Control Description':`${n} control ${j}`,'Status':S[i++%S.length],'Owner':'IT Security'})}});
+  load(d);
+};
+</script>
+</body>
+</html>
